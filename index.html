@@ -84,6 +84,16 @@ textarea{min-height:76px;resize:vertical}
 .setnote .cue{font-size:12px;color:var(--muted);overflow-wrap:anywhere}
 .setnote input{min-height:40px;font-size:14px}
 .setnotes{display:grid;gap:1px;margin-top:2px}
+details.wk{border-top:1px solid var(--line);padding-block:4px}
+details.wk:first-of-type{border-top:0}
+details.wk summary{cursor:pointer;display:flex;gap:8px;align-items:center;min-height:44px;list-style:none}
+details.wk summary::-webkit-details-marker{display:none}
+details.wk summary::before{content:'›';display:inline-block;width:12px;color:var(--muted);font-weight:700;transition:transform .15s}
+details.wk[open] summary::before{transform:rotate(90deg)}
+.wkbody{display:grid;gap:12px;padding:2px 0 10px 20px}
+.sday{display:grid;gap:4px}
+.sday ul{margin:0;padding-left:18px;display:grid;gap:3px}
+.sday li{overflow-wrap:anywhere}
 .setgrid .h{font-size:12px;color:var(--muted);font-weight:700}
 .dots{display:inline-flex;gap:3px;vertical-align:middle}
 .dots i{width:8px;height:8px;border-radius:50%;background:var(--line)}
@@ -254,6 +264,21 @@ function vAthlete(id,tab){
   return{bar:`${back('#')}<h1>${esc(a.name)}</h1>`,body,fab:`<button class="primary fab" data-go="#session/${id}/new">+ Log session</button>`,after:tab==='trends'?bindTrends:null};
 }
 function block(label,text,cls){return text?`<div class="${cls||''}"><span class="label">${label}</span><div class="pre">${esc(text)}</div></div>`:''}
+function sessionNotesPanel(a){
+  const ss=sessOf(a.id);
+  if(!ss.length)return`<section class="panel"><h2>Session Notes</h2><span class="muted small">Notes from logged sessions will appear here, grouped by week.</span></section>`;
+  const weeks=new Map();for(const s of ss){const w=weekStart(s.date);if(!weeks.has(w))weeks.set(w,[]);weeks.get(w).push(s)}
+  const body=[...weeks.entries()].map(([w,list],idx)=>{
+    let count=0;
+    const days=list.slice().sort((x,y)=>x.date.localeCompare(y.date)).map(s=>{
+      const lines=[];
+      for(const e of s.entries){const sn=setNotesOf(e.sets);if(sn.length){lines.push(`<li><b>${esc(e.name)}</b> · ${sn.map(esc).join(' · ')}</li>`);count+=sn.length}}
+      if(s.notes&&s.notes.trim()){lines.push(`<li><b>Session</b> · <span class="pre">${esc(s.notes.trim())}</span></li>`);count++}
+      return`<div class="sday"><span class="small muted num">${parseD(s.date).toLocaleDateString(undefined,{weekday:'short',month:'short',day:'numeric'})}</span>
+        ${lines.length?`<ul class="small">${lines.join('')}</ul>`:'<span class="small muted">No notes logged</span>'}</div>`}).join('');
+    return`<details class="wk" ${idx===0?'open':''}><summary><b class="grow num">Week of ${fmtD(w)}</b><span class="chip num">${plural(list.length,'session')}</span><span class="chip ${count?'ex':''} num">${plural(count,'note')}</span></summary><div class="wkbody">${days}</div></details>`}).join('');
+  return`<section class="panel" style="gap:4px"><h2>Session Notes</h2><span class="muted small" style="margin-bottom:6px">Every week with a session, newest first. Tap a week to open it.</span>${body}</section>`;
+}
 function tOverview(a){
   const ss=sessOf(a.id);const wk=weekStart(today());
   return`
@@ -268,6 +293,7 @@ function tOverview(a){
     <div class="stat"><span class="label">This week</span><b>${ss.filter(s=>weekStart(s.date)===wk).length}</b></div>
     <div class="stat"><span class="label">Last</span><b style="font-size:16px">${ss[0]?fmtD(ss[0].date):'—'}</b></div>
   </div>
+  ${sessionNotesPanel(a)}
   <section class="panel">
     <h2>Profile</h2>
     ${a.dob?`<div><span class="label">Age</span><div class="num">${age(a.dob)} (born ${fmtDL(a.dob)})</div></div>`:''}
