@@ -77,7 +77,13 @@ input,select,textarea{font:inherit;color:var(--ink);background:var(--surface);bo
 textarea{min-height:76px;resize:vertical}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .ex-card{border:1px solid var(--line);border-radius:var(--r);padding:12px;display:grid;gap:10px;background:var(--surface)}
-.setgrid{display:grid;grid-template-columns:34px 1fr 1fr 44px;gap:8px;align-items:center}
+.setgrid{display:grid;grid-template-columns:26px minmax(0,1fr) minmax(0,1fr) 40px 40px;gap:6px;align-items:center}
+.setgrid .notebtn{min-width:40px;padding:6px;font-weight:400;font-size:17px}
+.notebtn.has{background:var(--accent-soft);border-color:var(--accent);color:var(--accent)}
+.setnote{grid-column:2/-1;display:grid;gap:3px;margin-bottom:4px}
+.setnote .cue{font-size:12px;color:var(--muted);overflow-wrap:anywhere}
+.setnote input{min-height:40px;font-size:14px}
+.setnotes{display:grid;gap:1px;margin-top:2px}
 .setgrid .h{font-size:12px;color:var(--muted);font-weight:700}
 .dots{display:inline-flex;gap:3px;vertical-align:middle}
 .dots i{width:8px;height:8px;border-radius:50%;background:var(--line)}
@@ -130,9 +136,15 @@ const norm=s=>String(s||'').trim().toLowerCase();
 /* ---------- storage ---------- */
 let storageOK=true;
 let db=load();
+function migrate(d){
+  for(const p of d.plans||[])for(const x of p.exercises||[]){
+    if(!Array.isArray(x.setList))x.setList=Array.from({length:Math.max(1,num(x.sets)||1)},()=>({reps:x.reps,load:x.load,note:''}));
+  }
+  return d;
+}
 function load(){
-  try{const raw=localStorage.getItem(KEY);if(raw){const d=JSON.parse(raw);if(d&&d.athletes)return d}}catch(e){storageOK=false}
-  const d=seed();try{localStorage.setItem(KEY,JSON.stringify(d))}catch(e){storageOK=false}
+  try{const raw=localStorage.getItem(KEY);if(raw){const d=JSON.parse(raw);if(d&&d.athletes)return migrate(d)}}catch(e){storageOK=false}
+  const d=migrate(seed());try{localStorage.setItem(KEY,JSON.stringify(d))}catch(e){storageOK=false}
   return d;
 }
 function save(){try{localStorage.setItem(KEY,JSON.stringify(db));storageOK=true}catch(e){storageOK=false;toast('Could not save on this device. Export a backup from Settings.')}}
@@ -208,6 +220,7 @@ function render(){
   document.querySelectorAll('.fab').forEach(f=>f.remove());
   if(out.fab)document.body.insertAdjacentHTML('beforeend',out.fab);
   if(out.after)out.after();
+  if(focusNext){const el=document.getElementById(focusNext);focusNext=null;if(el){el.focus();el.scrollIntoView({block:'center'})}}
 }
 const back=h=>`<button class="ghost icon" data-go="${h}" aria-label="Back">&larr;</button>`;
 
@@ -269,7 +282,9 @@ function planCard(p,actions){
   return`<section class="panel">
     <div class="row"><div class="grow"><h2>${esc(p.name)}</h2>${p.focus?`<span class="muted small">${esc(p.focus)}</span>`:''}</div>${p.athleteId===SHARED?'<span class="chip ex">Library</span>':''}</div>
     <div class="tablewrap"><table><thead><tr><th>Exercise</th><th>Sets×Reps</th><th>Load</th></tr></thead><tbody>
-    ${p.exercises.map(x=>`<tr><td style="white-space:normal">${esc(x.name)}${x.notes?`<div class="muted small">${esc(x.notes)}</div>`:''}</td><td>${num(x.sets)}×${num(x.reps)}</td><td>${fmtLoad(num(x.load))}</td></tr>`).join('')}
+    ${p.exercises.map(x=>{const L=x.setList||[];const reps=L.map(s=>num(s.reps)),loads=L.map(s=>num(s.load));const same=a=>a.every(v=>v===a[0]);const sn=setNotesOf(L);
+      return`<tr><td style="white-space:normal">${esc(x.name)}${x.notes?`<div class="muted small">${esc(x.notes)}</div>`:''}${sn.length?`<div class="setnotes small muted">${sn.map(t=>`<span>✎ ${esc(t)}</span>`).join('')}</div>`:''}</td>
+      <td>${same(reps)?`${L.length}×${reps[0]}`:reps.join('/')}</td><td>${same(loads)?fmtLoad(loads[0]):loads.map(v=>v?r1(v):'BW').join('/')}</td></tr>`}).join('')}
     </tbody></table></div>
     <div class="row">${actions}</div>
   </section>`;
@@ -295,6 +310,7 @@ function tLog(a){
     <span class="muted small">${esc(p?p.name:'Custom session')}${s.effort?` · Effort ${s.effort}/10`:''}</span>
     <span class="small num">${sessSummary(s)}</span>
     ${s.notes?`<span class="small muted pre">${esc(s.notes)}</span>`:''}
+    ${(()=>{const sn=s.entries.flatMap(e=>setNotesOf(e.sets).map(t=>`${e.name} · ${t}`));return sn.length?`<span class="setnotes small muted">${sn.slice(0,3).map(t=>`<span>✎ ${esc(t)}</span>`).join('')}${sn.length>3?`<span>+ ${plural(sn.length-3,'more set note')}</span>`:''}</span>`:''})()}
   </button>`}).join('')}</div>`:`<div class="empty"><b>No sessions logged</b><span>Tap “Log session” after training to record sets, assist level and engagement.</span></div>`;
 }
 
@@ -387,10 +403,28 @@ function vEditAthlete(id){
     body:`<section class="panel form">${f}</section>${isNew?'':`<section class="panel"><h3>Remove athlete</h3><span class="muted small">Deletes this profile, its plans and every logged session.</span><div><button class="danger" data-act="del-athlete" data-id="${id}">Delete athlete</button></div></section>`}`};
 }
 
+/* ---------- set rows (plans + sessions) ---------- */
+let focusNext=null;
+function setRows(sets,base,kind,i){
+  const hasCue=kind==='s';
+  return`<div class="setgrid"><span class="h">Set</span><span class="h">Reps</span><span class="h">Load (${U()})</span><span class="h" style="text-align:center">Note</span><span></span>
+  ${sets.map((s,j)=>{const note=String(s.note||'');const open=note||s._open||(hasCue&&s.cue);
+    return`<span class="num muted" style="text-align:center">${j+1}</span>
+    <input aria-label="Set ${j+1} reps" inputmode="numeric" data-f="${base}.${j}.reps" value="${esc(s.reps)}">
+    <input aria-label="Set ${j+1} load" inputmode="decimal" data-f="${base}.${j}.load" value="${esc(s.load)}" placeholder="BW">
+    <button class="notebtn ${note.trim()?'has':''}" data-act="note-open" data-k="${kind}" data-i="${i}" data-j="${j}" aria-label="${note.trim()?'Edit':'Add'} note for set ${j+1}" aria-expanded="${!!open}">✎</button>
+    <button class="ghost icon" data-act="${kind==='p'?'pset-rm':'set-rm'}" data-i="${i}" data-j="${j}" aria-label="Remove set ${j+1}">✕</button>
+    ${open?`<div class="setnote">${hasCue&&s.cue?`<span class="cue">Plan: ${esc(s.cue)}</span>`:''}<input id="note_${kind}${i}_${j}" aria-label="Set ${j+1} note" data-f="${base}.${j}.note" value="${esc(note)}" placeholder="${kind==='p'?'What to watch for on this set':'What you saw on this set'}"></div>`:''}`}).join('')}
+  </div>`;
+}
+const plural=(n,w)=>`${n} ${w}${n===1?'':'s'}`;
+function setNotesOf(list){return list.map((s,j)=>s.note&&String(s.note).trim()?`Set ${j+1}: ${String(s.note).trim()}`:'').filter(Boolean)}
+
 /* ---------- plan editor ---------- */
+function newPlanEx(){return{id:uid(),name:'',notes:'',setList:[1,2,3].map(()=>({reps:5,load:'',note:''}))}}
 function vPlan(aid,pid){
   const isNew=!pid||pid==='new';const key='p:'+aid+':'+pid;
-  if(!draft||draft.key!==key){const p=isNew?{name:'',focus:'',exercises:[{id:uid(),name:'',sets:3,reps:5,load:'',notes:''}]}:db.plans.find(x=>x.id===pid);
+  if(!draft||draft.key!==key){const p=isNew?{name:'',focus:'',exercises:[newPlanEx()]}:db.plans.find(x=>x.id===pid);
     if(!p)return vAthlete(aid,'plans');draft={key,data:JSON.parse(JSON.stringify(p))}}
   const d=draft.data;const shared=aid===SHARED;
   return{bar:`${back(shared?'#library':'#athlete/'+aid+'/plans')}<h1>${isNew?(shared?'New library plan':'New plan'):(shared?'Edit library plan':'Edit plan')}</h1><button class="primary" data-act="save-plan" data-a="${aid}" data-id="${pid||'new'}">Save</button>`,
@@ -401,11 +435,8 @@ function vPlan(aid,pid){
   ${d.exercises.map((x,i)=>`<div class="ex-card">
     <div class="row"><span class="label grow">Exercise ${i+1}</span><button class="ghost" data-act="ex-rm" data-i="${i}" aria-label="Remove exercise">Remove</button></div>
     <div class="field"><label for="x${i}n">Name</label><input id="x${i}n" data-f="exercises.${i}.name" value="${esc(x.name)}" placeholder="e.g. Back squat" list="exlist"></div>
-    <div class="two" style="grid-template-columns:1fr 1fr 1.3fr">
-      <div class="field"><label for="x${i}s">Sets</label><input id="x${i}s" inputmode="numeric" data-f="exercises.${i}.sets" value="${esc(x.sets)}"></div>
-      <div class="field"><label for="x${i}r">Reps</label><input id="x${i}r" inputmode="numeric" data-f="exercises.${i}.reps" value="${esc(x.reps)}"></div>
-      <div class="field"><label for="x${i}l">Load (${U()})</label><input id="x${i}l" inputmode="decimal" data-f="exercises.${i}.load" value="${esc(x.load)}" placeholder="0 = BW"></div>
-    </div>
+    ${setRows(x.setList,`exercises.${i}.setList`,'p',i)}
+    <div class="row"><button data-act="pset-add" data-i="${i}">+ Set</button></div>
     <div class="field"><label for="x${i}t">Coaching notes / modifications</label><input id="x${i}t" data-f="exercises.${i}.notes" value="${esc(x.notes)}" placeholder="e.g. Box squat to 18&quot; box"></div>
   </div>`).join('')}
   <datalist id="exlist">${['Back squat','Box squat','Goblet squat','Bench press','Dumbbell bench','Deadlift','Trap bar deadlift','Romanian deadlift','Box step-up','Lat pulldown','Seated row','Farmer carry','Plank hold'].map(n=>`<option value="${n}">`).join('')}</datalist>
@@ -418,9 +449,10 @@ function lastEntry(aid,name){const k=norm(name);for(const s of sessOf(aid)){cons
 function entriesFromPlan(p,aid){
   if(!p)return[{name:'',assist:0,sets:[{reps:'',load:''}]}];
   const personalize=aid&&p.athleteId===SHARED;
-  return p.exercises.map(x=>{let load=x.load,assist=0,fromLast=false;
-    if(personalize){const le=lastEntry(aid,x.name);if(le){assist=le.assist||0;const t=topSet(le);if(t&&num(t.load)>0){load=t.load;fromLast=true}}}
-    return{name:x.name,assist,fromLast,sets:Array.from({length:Math.max(1,num(x.sets))},()=>({reps:x.reps,load}))}});
+  return p.exercises.map(x=>{const L=x.setList&&x.setList.length?x.setList:[{reps:'',load:'',note:''}];let assist=0,fromLast=false,over=null;
+    const flat=L.every(s=>num(s.load)===num(L[0].load));
+    if(personalize){const le=lastEntry(aid,x.name);if(le){assist=le.assist||0;const t=topSet(le);if(flat&&t&&num(t.load)>0){over=t.load;fromLast=true}}}
+    return{name:x.name,assist,fromLast,sets:L.map(s=>({reps:s.reps,load:over!=null?over:s.load,note:'',cue:String(s.note||'').trim()}))}});
 }
 function sessionForm(aid,d,P,group){
   const own=plansOf(aid),lib=libPlans(),ps=[...own,...lib];
@@ -439,12 +471,7 @@ function sessionForm(aid,d,P,group){
   ${d.entries.map((e,i)=>`<div class="ex-card">
     <div class="row"><input aria-label="Exercise name" class="grow" style="font-weight:700;flex:1 1 160px" data-f="${P}entries.${i}.name" value="${esc(e.name)}" placeholder="Exercise" list="exlist2"><button class="ghost" data-act="en-rm" data-i="${i}">Remove</button></div>
     ${e.fromLast?'<span class="chip ok" style="justify-self:start">Load from last session</span>':''}
-    <div class="setgrid"><span class="h">Set</span><span class="h">Reps</span><span class="h">Load (${U()})</span><span></span>
-    ${e.sets.map((s,j)=>`<span class="num muted" style="text-align:center">${j+1}</span>
-      <input aria-label="Set ${j+1} reps" inputmode="numeric" data-f="${P}entries.${i}.sets.${j}.reps" value="${esc(s.reps)}">
-      <input aria-label="Set ${j+1} load" inputmode="decimal" data-f="${P}entries.${i}.sets.${j}.load" value="${esc(s.load)}" placeholder="BW">
-      <button class="ghost icon" data-act="set-rm" data-i="${i}" data-j="${j}" aria-label="Remove set ${j+1}">✕</button>`).join('')}
-    </div>
+    ${setRows(e.sets,`${P}entries.${i}.sets`,'s',i)}
     <div class="row"><button data-act="set-add" data-i="${i}">+ Set</button>
       <div class="field grow" style="flex:1 1 150px"><label for="as${i}">Assist level</label><select id="as${i}" data-f="${P}entries.${i}.assist" data-num="1">${ASSIST.map((l,k)=>`<option value="${k}" ${k==e.assist?'selected':''}>${l}</option>`).join('')}</select></div></div>
   </div>`).join('')}
@@ -472,7 +499,7 @@ function vSession(aid,sidRaw){
 function saveSession(aid,d,id){
   if(!d.date){toast('Pick a date');return null}
   const entries=d.entries.filter(en=>String(en.name).trim()).map(en=>({name:en.name.trim(),assist:Number(en.assist)||0,
-    sets:en.sets.filter(s=>String(s.reps).trim()!=='').map(s=>({reps:num(s.reps),load:num(s.load)}))})).filter(en=>en.sets.length);
+    sets:en.sets.filter(s=>String(s.reps).trim()!=='').map(s=>{const o={reps:num(s.reps),load:num(s.load)};const n=String(s.note||'').trim();if(n)o.note=n;return o})})).filter(en=>en.sets.length);
   if(!entries.length){toast('Enter reps for at least one set');return null}
   const rec={athleteId:aid,date:d.date,planId:d.planId||'',entries,engagement:d.engagement||0,effort:d.effort?Number(d.effort):'',notes:d.notes||''};
   const i=id&&id!=='new'?db.sessions.findIndex(s=>s.id===id):-1;
@@ -570,17 +597,25 @@ document.addEventListener('click',e=>{
     case 'del-athlete':{if(!armed(b,'Tap again to delete'))return;const id=b.dataset.id;
       db.athletes=db.athletes.filter(a=>a.id!==id);db.plans=db.plans.filter(p=>p.athleteId!==id);db.sessions=db.sessions.filter(s=>s.athleteId!==id);
       save();toast('Athlete deleted');replaceTo('#');break}
-    case 'ex-add':d.exercises.push({id:uid(),name:'',sets:3,reps:5,load:'',notes:''});render();break;
+    case 'ex-add':d.exercises.push(newPlanEx());render();break;
+    case 'pset-add':{const L=d.exercises[+b.dataset.i].setList;const last=L[L.length-1]||{reps:5,load:''};L.push({reps:last.reps,load:last.load,note:''});render();break}
+    case 'pset-rm':d.exercises[+b.dataset.i].setList.splice(+b.dataset.j,1);render();break;
+    case 'note-open':{const k=b.dataset.k,i=+b.dataset.i,j=+b.dataset.j;const st=k==='p'?d.exercises[i].setList[j]:curSess().entries[i].sets[j];
+      const open=b.getAttribute('aria-expanded')==='true';
+      if(open&&!String(st.note||'').trim()&&!st.cue){st._open=false;render();break}
+      st._open=true;focusNext=`note_${k}${i}_${j}`;render();break}
     case 'ex-rm':d.exercises.splice(+b.dataset.i,1);render();break;
     case 'save-plan':{const aid=b.dataset.a,id=b.dataset.id;if(!d.name.trim()){toast('Name the plan to save');return}
-      d.exercises=d.exercises.filter(x=>String(x.name).trim()).map(x=>({...x,name:x.name.trim(),sets:num(x.sets)||1,reps:num(x.reps)||1,load:num(x.load)}));
+      d.exercises=d.exercises.filter(x=>String(x.name).trim()).map(x=>{const setList=(x.setList||[]).map(s=>({reps:num(s.reps)||1,load:num(s.load),note:String(s.note||'').trim()}));
+        return{id:x.id||uid(),name:x.name.trim(),notes:String(x.notes||'').trim(),setList,sets:setList.length,reps:setList[0]?setList[0].reps:0,load:Math.max(0,...setList.map(s=>s.load))}});
       if(!d.exercises.length){toast('Add at least one exercise');return}
+      const noSets=d.exercises.find(x=>!x.setList.length);if(noSets){toast(`Add a set to ${noSets.name}`);return}
       if(id==='new'){d.id=uid();d.athleteId=aid;db.plans.push(d)}else{const i=db.plans.findIndex(p=>p.id===id);db.plans[i]={...d,id,athleteId:aid}}
       save();toast(aid===SHARED?'Library plan saved':'Plan saved');replaceTo(aid===SHARED?'#library':'#athlete/'+aid+'/plans');break}
     case 'del-plan':{if(!armed(b,'Tap again to delete'))return;const pa=b.dataset.a;db.plans=db.plans.filter(p=>p.id!==b.dataset.id);save();toast('Plan deleted');replaceTo(pa===SHARED?'#library':'#athlete/'+pa+'/plans');break}
     case 'en-add':{const sd=curSess();sd.entries.push({name:'',assist:0,sets:[{reps:'',load:''}]});render();break}
     case 'en-rm':curSess().entries.splice(+b.dataset.i,1);render();break;
-    case 'set-add':{const en=curSess().entries[+b.dataset.i];const last=en.sets[en.sets.length-1]||{reps:'',load:''};en.sets.push({...last});render();break}
+    case 'set-add':{const en=curSess().entries[+b.dataset.i];const last=en.sets[en.sets.length-1]||{reps:'',load:''};en.sets.push({reps:last.reps,load:last.load,note:''});render();break}
     case 'set-rm':curSess().entries[+b.dataset.i].sets.splice(+b.dataset.j,1);render();break;
     case 'eng':{const sd=curSess();sd.engagement=sd.engagement===+b.dataset.v?0:+b.dataset.v;render();break}
     case 'save-session':{const aid=b.dataset.a;if(!saveSession(aid,d,b.dataset.id))return;toast('Session saved');replaceTo('#athlete/'+aid+'/log');break}
@@ -611,7 +646,7 @@ document.addEventListener('click',e=>{
 });
 $('#importFile').addEventListener('change',e=>{const f=e.target.files[0];if(!f)return;const rd=new FileReader();
   rd.onload=()=>{try{const d=JSON.parse(rd.result);if(!Array.isArray(d.athletes)||!Array.isArray(d.plans)||!Array.isArray(d.sessions))throw 0;
-    db=d;save();toast(`Restored ${d.athletes.length} athlete${d.athletes.length===1?'':'s'}`);replaceTo('#')}
+    db=migrate(d);save();toast(`Restored ${d.athletes.length} athlete${d.athletes.length===1?'':'s'}`);replaceTo('#')}
     catch(_){toast('That file is not an Adaptive Lift Log backup')}e.target.value=''};rd.readAsText(f)});
 render();
 if('serviceWorker' in navigator&&location.protocol==='https:'){navigator.serviceWorker.register('sw.js').catch(()=>{})}
