@@ -85,6 +85,21 @@ textarea{min-height:76px;resize:vertical}
 .setnote input{min-height:40px;font-size:14px}
 .setnotes{display:grid;gap:1px;margin-top:2px}
 details.wk{border-top:1px solid var(--line);padding-block:4px}
+.calhead{display:flex;align-items:center;gap:6px}
+.calhead h2{flex:1;text-align:center}
+.calgrid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px}
+.calgrid .dow{font-size:11px;font-weight:700;color:var(--muted);text-align:center;padding-block:2px}
+.cday{min-height:58px;border-radius:6px;background:var(--sunk);padding:3px 3px 4px;display:flex;flex-direction:column;gap:2px;min-width:0;border:0;font:inherit;color:var(--ink);text-align:left;cursor:default;font-weight:400}
+.cday.blank{background:transparent}
+.cday .dn{font-size:12px;font-variant-numeric:tabular-nums;color:var(--muted);line-height:1}
+.cday.today .dn{color:var(--accent);font-weight:800}
+.cday.today{box-shadow:inset 0 0 0 2px var(--accent)}
+.cday.has{background:color-mix(in srgb,var(--c) 18%,var(--surface));border-left:3px solid var(--c);cursor:pointer}
+.cday.has .dn{color:var(--ink);font-weight:700}
+.cday .pn{font-size:9.5px;line-height:1.15;font-weight:600;overflow:hidden;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow-wrap:anywhere}
+.calist{display:grid;gap:6px}
+.calist .item{grid-template-columns:auto 1fr;align-items:center;column-gap:10px;padding:8px 12px}
+.calist .sw{width:10px;height:10px;border-radius:3px;background:var(--c)}
 details.wk:first-of-type{border-top:0}
 details.wk summary{cursor:pointer;display:flex;gap:8px;align-items:center;min-height:44px;list-style:none}
 details.wk summary::-webkit-details-marker{display:none}
@@ -264,6 +279,33 @@ function vAthlete(id,tab){
   return{bar:`${back('#')}<h1>${esc(a.name)}</h1>`,body,fab:`<button class="primary fab" data-go="#session/${id}/new">+ Log session</button>`,after:tab==='trends'?bindTrends:null};
 }
 function block(label,text,cls){return text?`<div class="${cls||''}"><span class="label">${label}</span><div class="pre">${esc(text)}</div></div>`:''}
+/* ---------- calendar ---------- */
+let calState={aid:null,ym:null};
+const CALC=['var(--accent)','var(--red)','var(--green)','var(--yellow)','var(--muted)'];
+function planColor(pid){if(!pid)return'var(--muted)';const ids=[...new Set(db.plans.map(p=>p.id))];const i=ids.indexOf(pid);return CALC[(i<0?ids.length:i)%4]}
+function planTitle(pid){if(!pid)return'Custom session';const p=db.plans.find(x=>x.id===pid);return p?p.name:'Deleted plan'}
+function ymAdd(ym,n){const[y,m]=ym.split('-').map(Number);const d=new Date(y,m-1+n,1);return d.getFullYear()+'-'+pad(d.getMonth()+1)}
+function calendarPanel(a){
+  const ss=sessOf(a.id);const cur=today().slice(0,7);
+  if(calState.aid!==a.id){calState={aid:a.id,ym:ss.length&&!ss.some(s=>s.date.startsWith(cur))?ss[0].date.slice(0,7):cur}}
+  const ym=calState.ym;const[y,m]=ym.split('-').map(Number);
+  const byDay=new Map();for(const s of ss.filter(s=>s.date.startsWith(ym)).sort((x,z)=>x.date.localeCompare(z.date))){if(!byDay.has(s.date))byDay.set(s.date,[]);byDay.get(s.date).push(s)}
+  const first=new Date(y,m-1,1);const lead=(first.getDay()+6)%7;const days=new Date(y,m,0).getDate();
+  const label=first.toLocaleDateString(undefined,{month:'long',year:'numeric'});
+  let cells=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map(d=>`<span class="dow">${d[0]}</span>`).join('');
+  for(let i=0;i<lead;i++)cells+='<span class="cday blank" aria-hidden="true"></span>';
+  for(let d=1;d<=days;d++){const ds=ym+'-'+pad(d);const list=byDay.get(ds);const t=ds===today()?' today':'';
+    if(list){const s0=list[0];const more=list.length>1?` <span class="chip" style="padding:0 4px;font-size:9px">+${list.length-1}</span>`:'';
+      cells+=`<button class="cday has${t}" style="--c:${planColor(s0.planId)}" data-go="#session/${a.id}/${s0.id}" aria-label="${esc(fmtDL(ds))}: ${esc(list.map(s=>planTitle(s.planId)).join(', '))}"><span class="dn">${d}${more}</span><span class="pn">${esc(planTitle(s0.planId))}</span></button>`}
+    else cells+=`<span class="cday${t}"><span class="dn">${d}</span></span>`}
+  const monthList=[...byDay.values()].flat();
+  return`<section class="panel">
+    <div class="calhead"><button class="ghost icon" data-act="cal" data-n="-1" aria-label="Previous month">‹</button><h2>${esc(label)}</h2><button class="ghost icon" data-act="cal" data-n="1" aria-label="Next month">›</button></div>
+    <span class="muted small" style="text-align:center;margin-top:-8px">${monthList.length?plural(monthList.length,'session')+' logged':'No sessions this month'}${ym!==cur?` · <button class="ghost" data-act="cal-today" style="min-height:0;padding:0;font-size:13px">Back to this month</button>`:''}</span>
+    <div class="calgrid">${cells}</div>
+    ${monthList.length?`<div class="calist">${monthList.map(s=>`<button class="item" data-go="#session/${a.id}/${s.id}" style="--c:${planColor(s.planId)}"><span class="sw" aria-hidden="true"></span><span><b class="num">${parseD(s.date).toLocaleDateString(undefined,{weekday:'short',month:'short',day:'numeric'})}</b> · ${esc(planTitle(s.planId))}</span></button>`).join('')}</div>`:''}
+  </section>`;
+}
 function sessionNotesPanel(a){
   const ss=sessOf(a.id);
   if(!ss.length)return`<section class="panel"><h2>Session Notes</h2><span class="muted small">Notes from logged sessions will appear here, grouped by week.</span></section>`;
@@ -293,6 +335,7 @@ function tOverview(a){
     <div class="stat"><span class="label">This week</span><b>${ss.filter(s=>weekStart(s.date)===wk).length}</b></div>
     <div class="stat"><span class="label">Last</span><b style="font-size:16px">${ss[0]?fmtD(ss[0].date):'—'}</b></div>
   </div>
+  ${calendarPanel(a)}
   ${sessionNotesPanel(a)}
   <section class="panel">
     <h2>Profile</h2>
@@ -623,6 +666,8 @@ document.addEventListener('click',e=>{
     case 'del-athlete':{if(!armed(b,'Tap again to delete'))return;const id=b.dataset.id;
       db.athletes=db.athletes.filter(a=>a.id!==id);db.plans=db.plans.filter(p=>p.athleteId!==id);db.sessions=db.sessions.filter(s=>s.athleteId!==id);
       save();toast('Athlete deleted');replaceTo('#');break}
+    case 'cal':calState.ym=ymAdd(calState.ym,+b.dataset.n);render();break;
+    case 'cal-today':calState.ym=today().slice(0,7);render();break;
     case 'ex-add':d.exercises.push(newPlanEx());render();break;
     case 'pset-add':{const L=d.exercises[+b.dataset.i].setList;const last=L[L.length-1]||{reps:5,load:''};L.push({reps:last.reps,load:last.load,note:''});render();break}
     case 'pset-rm':d.exercises[+b.dataset.i].setList.splice(+b.dataset.j,1);render();break;
