@@ -78,6 +78,12 @@ textarea{min-height:76px;resize:vertical}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .ex-card{border:1px solid var(--line);border-radius:var(--r);padding:12px;display:grid;gap:10px;background:var(--surface)}
 .setgrid{display:grid;grid-template-columns:26px minmax(0,1fr) minmax(0,1fr) 40px 40px;gap:6px;align-items:center}
+.setgrid.wl{grid-template-columns:20px minmax(0,1fr) minmax(0,1fr) 38px 58px 32px;gap:5px}
+.setgrid.wl .icon{min-width:32px;padding-inline:4px}
+.lastc{font-size:12px;text-align:center;color:var(--muted);font-variant-numeric:tabular-nums;line-height:1.15;overflow-wrap:anywhere}
+.lastc.top{color:var(--accent);font-weight:800}
+.lasthint{font-size:12px;color:var(--muted)}
+.lasthint b{color:var(--ink);font-variant-numeric:tabular-nums}
 .setgrid .notebtn{min-width:40px;padding:6px;font-weight:400;font-size:17px}
 .notebtn.has{background:var(--accent-soft);border-color:var(--accent);color:var(--accent)}
 .setnote{grid-column:2/-1;display:grid;gap:3px;margin-bottom:4px}
@@ -474,14 +480,16 @@ function vEditAthlete(id){
 
 /* ---------- set rows (plans + sessions) ---------- */
 let focusNext=null;
-function setRows(sets,base,kind,i){
-  const hasCue=kind==='s';
-  return`<div class="setgrid"><span class="h">Set</span><span class="h">Reps</span><span class="h">Load (${U()})</span><span class="h" style="text-align:center">Note</span><span></span>
+const fmtSet=st=>st?`${num(st.load)?r1(num(st.load)):'BW'}×${num(st.reps)}`:'—';
+function setRows(sets,base,kind,i,last){
+  const hasCue=kind==='s';const wl=!!last;
+  return`<div class="setgrid${wl?' wl':''}"><span class="h">Set</span><span class="h">Reps</span><span class="h">Load (${U()})</span><span class="h" style="text-align:center">Note</span>${wl?'<span class="h" style="text-align:center">Last</span>':''}<span></span>
   ${sets.map((s,j)=>{const note=String(s.note||'');const open=note||s._open||(hasCue&&s.cue);
     return`<span class="num muted" style="text-align:center">${j+1}</span>
     <input aria-label="Set ${j+1} reps" inputmode="numeric" data-f="${base}.${j}.reps" value="${esc(s.reps)}">
     <input aria-label="Set ${j+1} load" inputmode="decimal" data-f="${base}.${j}.load" value="${esc(s.load)}" placeholder="BW">
     <button class="notebtn ${note.trim()?'has':''}" data-act="note-open" data-k="${kind}" data-i="${i}" data-j="${j}" aria-label="${note.trim()?'Edit':'Add'} note for set ${j+1}" aria-expanded="${!!open}">✎</button>
+    ${wl?`<span class="lastc${last.top===j?' top':''}" title="Set ${j+1} last time">${fmtSet(last.sets[j])}</span>`:''}
     <button class="ghost icon" data-act="${kind==='p'?'pset-rm':'set-rm'}" data-i="${i}" data-j="${j}" aria-label="Remove set ${j+1}">✕</button>
     ${open?`<div class="setnote">${hasCue&&s.cue?`<span class="cue">Plan: ${esc(s.cue)}</span>`:''}<input id="note_${kind}${i}_${j}" aria-label="Set ${j+1} note" data-f="${base}.${j}.note" value="${esc(note)}" placeholder="${kind==='p'?'What to watch for on this set':'What you saw on this set'}"></div>`:''}`}).join('')}
   </div>`;
@@ -514,6 +522,17 @@ function vPlan(aid,pid){
 }
 
 /* ---------- session editor ---------- */
+function lastFor(aid,name,planId,skipId,beforeDate){
+  const k=norm(name);let any=null;
+  for(const s of sessOf(aid)){
+    if(s.id===skipId||(beforeDate&&s.date>beforeDate))continue;
+    const e=s.entries.find(x=>norm(x.name)===k);if(!e||!e.sets.length)continue;
+    const hit={date:s.date,sets:e.sets,samePlan:!!planId&&s.planId===planId};
+    if(hit.samePlan)return hit;if(!any)any=hit;
+  }
+  if(!any)return null;
+  const t=topSet({sets:any.sets});any.top=any.sets.indexOf(t);return any;
+}
 function lastEntry(aid,name){const k=norm(name);for(const s of sessOf(aid)){const e=s.entries.find(x=>norm(x.name)===k);if(e&&e.sets.length)return e}return null}
 function entriesFromPlan(p,aid){
   if(!p)return[{name:'',assist:0,sets:[{reps:'',load:''}]}];
@@ -540,7 +559,10 @@ function sessionForm(aid,d,P,group){
   ${d.entries.map((e,i)=>`<div class="ex-card">
     <div class="row"><input aria-label="Exercise name" class="grow" style="font-weight:700;flex:1 1 160px" data-f="${P}entries.${i}.name" value="${esc(e.name)}" placeholder="Exercise" list="exlist2"><button class="ghost" data-act="en-rm" data-i="${i}">Remove</button></div>
     ${e.fromLast?'<span class="chip ok" style="justify-self:start">Load from last session</span>':''}
-    ${setRows(e.sets,`${P}entries.${i}.sets`,'s',i)}
+    ${(()=>{const L=String(e.name).trim()?lastFor(aid,e.name,d.planId,d.id,d.date):null;
+      if(L&&L.top==null){L.top=L.sets.indexOf(topSet({sets:L.sets}))}
+      const hint=L?`<span class="lasthint">Last time ${esc(fmtD(L.date))}${L.samePlan?' (this plan)':''} · top set <b>${fmtSet(L.sets[L.top])}</b>${num(L.sets[L.top].load)?' '+U():''}</span>`:(String(e.name).trim()?'<span class="lasthint">First time logging this exercise</span>':'');
+      return hint+setRows(e.sets,`${P}entries.${i}.sets`,'s',i,L||{sets:[],top:-1})})()}
     <div class="row"><button data-act="set-add" data-i="${i}">+ Set</button>
       <div class="field grow" style="flex:1 1 150px"><label for="as${i}">Assist level</label><select id="as${i}" data-f="${P}entries.${i}.assist" data-num="1">${ASSIST.map((l,k)=>`<option value="${k}" ${k==e.assist?'selected':''}>${l}</option>`).join('')}</select></div></div>
   </div>`).join('')}
